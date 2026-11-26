@@ -1,5 +1,7 @@
 import os
 import re
+import sys
+import subprocess
 import netifaces
 import psutil
 from ipaddress import ip_address, ip_network
@@ -99,9 +101,44 @@ def _get_default_gateway_ip() -> Optional[str]:
         if netifaces.AF_INET in default:
             gateway_ip = default[netifaces.AF_INET][0]
             return gateway_ip
+    except NotImplementedError:
+        # 本地定制：依赖已换成 netifaces2（原 netifaces 停更且无 cp313 wheel），
+        # 其 gateways() 尚未实现，Windows 上改用系统路由表兑底
+        pass
     except Exception:
         pass
-    return None
+    return _get_default_gateway_ip_from_route()
+
+
+def _get_default_gateway_ip_from_route() -> Optional[str]:
+    """Windows 下解析 `route print -4` 的默认网关；非 Windows 或解析失败返回 None"""
+    if sys.platform != "win32":
+        return None
+    try:
+        out = subprocess.run(
+            ["route", "print", "-4"],
+            capture_output=True, text=True, timeout=5, errors="ignore",
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        ).stdout
+    except Exception:
+        return None
+    best_ip, best_metric = None, None
+    for line in out.splitlines():
+        parts = line.split()
+        # 路由表行: 网络目标 网络掩码 网关 接口 跃点数
+        if len(parts) >= 5 and parts[0] == "0.0.0.0" and parts[1] == "0.0.0.0":
+            gw = parts[2]
+            try:
+                ip_address(gw)
+            except ValueError:
+                continue  # "On-link" / "在链路上" 等非 IP 值跳过
+            try:
+                metric = int(parts[-1])
+            except ValueError:
+                metric = 10 ** 9
+            if best_metric is None or metric < best_metric:
+                best_ip, best_metric = gw, metric
+    return best_ip
 
 
 def _is_same_subnet(ip: str, gateway_ip: str, netmask: str) -> bool:
