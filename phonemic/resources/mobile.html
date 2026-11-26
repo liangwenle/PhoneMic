@@ -322,36 +322,6 @@
         #btn-plus:active {
             transform: scale(0.92);
         }
-        /* [liangwenle 本地定制] 常驻回车确认键：与「+」同排恒显，免展开面板 */
-        #btn-enter {
-            background-color: #07c160;
-            color: #ffffff;
-            border: none;
-            border-radius: 8px;
-            width: 44px;
-            height: 40px;
-            margin-bottom: 5px;
-            flex-shrink: 0;
-            cursor: pointer;
-            transition: all 0.2s;
-            padding: 0;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            font-size: 20px;
-            line-height: 1;
-        }
-        #btn-enter:active {
-            transform: scale(0.92);
-        }
-        #btn-enter:disabled {
-            opacity: 0.5;
-            cursor: not-allowed;
-        }
-        body.link-down #btn-enter {
-            opacity: 0.4;
-            pointer-events: none;
-        }
         #accessory-panel {
             height: 0;
             overflow: hidden;
@@ -730,7 +700,6 @@
                 <button id="mode-toggle" data-page-node-id="NQ0W5iXZWejDTUyEOEimOR">⚡</button>
             </div>
             <button id="btn-plus" data-page-node-id="a2xgZzVrS3MDshFgBm1Jja"><span class="plus-icon" data-page-node-id="5sSDsEmhK721fRH68hp2b2"></span></button>
-            <button id="btn-enter" aria-label="确定（回车）">⏎</button>
             <button id="btn-send" data-page-node-id="VtG4Z3V3IGwxnJUzNm3IK2"></button>
         </div>
         <!-- 快捷按钮行：内容与显隐由手机端设置决定（PC 的 settings.json 是唯一真相源） -->
@@ -5828,7 +5797,7 @@
                 document.body.classList.toggle('file-transferring', !!locked);
                 // 传输期间暂停探活：停等 ack 本身在刷新下行，传输另有超时兜底
                 wsClient.setProbePaused(locked);
-                ['btn-plus', 'btn-send', 'btn-clear', 'btn-enter', 'input-box'].forEach((id) => {
+                ['btn-plus', 'btn-send', 'btn-clear', 'input-box'].forEach((id) => {
                     const el = document.getElementById(id);
                     if (el) el.disabled = !!locked;
                 });
@@ -5841,17 +5810,6 @@
         window._quickBar = new QuickBar(document.getElementById('quick-bar'), {
             onCommand: (frame) => wsClient.sendFrame(frame)
         });
-        // [liangwenle 本地定制] 常驻回车确认键：向 PC 焦点窗口模拟 Enter，
-        // 通道与快捷按钮行一致（keys 帧 → keyboard.py send_keys）。
-        // pointerdown + preventDefault：不抢输入框焦点，软键盘保持展开。
-        const btnEnter = document.getElementById('btn-enter');
-        if (btnEnter) {
-            btnEnter.addEventListener('pointerdown', (e) => {
-                e.preventDefault();
-                if (navigator.vibrate) navigator.vibrate(10);
-                wsClient.sendFrame({ type: 'key', keys: 'enter' });
-            });
-        }
         window._settingsPanel = new SettingsPanel(document.getElementById('view-settings'), {
             transport: wsClient
         });
