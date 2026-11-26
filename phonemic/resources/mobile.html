@@ -5898,32 +5898,88 @@
     };
 </script>
 <script>
-// ===== [liangwenle 本地定制] 屏幕常亮（Screen Wake Lock）=====
-// 页面在前台时申请屏幕常亮，防止 AI 执行期间手机息屏；
-// 切到后台由浏览器自动释放，回到前台（visibilitychange）自动重新申请。
-// 不支持 Wake Lock 的浏览器静默跳过，不影响其他功能。
+// ===== [liangwenle 本地定制] 屏幕常亮 v2 =====
+// 路径1：Screen Wake Lock API —— 仅 HTTPS/安全上下文可用（Cloudflare 隧道模式走这条）
+// 路径2：隐藏视频循环播放兜底 —— 局域网 HTTP 下 wakeLock 属性不存在（[SecureContext] 限制），
+//        而 Android Chrome 上视频播放期间屏幕不会息屏，且不需要安全上下文。
+// 左上角小角标显示当前生效方式；不支持时显示提示，不影响其他功能。
 (function () {
     'use strict';
     var wakeLock = null;
+    var badge = null;
+    var video = null;
+
+    function setBadge(text) {
+        if (!badge) {
+            badge = document.createElement('div');
+            badge.style.cssText = 'position:fixed;top:4px;left:4px;z-index:9999;font-size:10px;opacity:.3;color:#666;pointer-events:none;';
+            document.body.appendChild(badge);
+        }
+        badge.textContent = text;
+    }
+
+    // --- 路径 1：Wake Lock API（HTTPS） ---
     function requestWakeLock() {
-        if (wakeLock) return;
-        if (!('wakeLock' in navigator)) return;
-        if (document.visibilityState !== 'visible') return;
+        if (wakeLock || document.visibilityState !== 'visible') return;
         navigator.wakeLock.request('screen').then(function (lock) {
             wakeLock = lock;
             wakeLock.addEventListener('release', function () { wakeLock = null; });
-            console.log('[WakeLock] screen wake lock acquired');
-        }).catch(function (err) {
-            console.warn('[WakeLock] request failed:', err);
-        });
+            setBadge('常亮:WakeLock');
+            console.log('[WakeLock] acquired');
+        }).catch(function (err) { console.warn('[WakeLock]', err); });
     }
+
+    // --- 路径 2：视频兜底（HTTP 局域网） ---
+    function startVideoKeepAwake() {
+        if (video) return;
+        try {
+            var canvas = document.createElement('canvas');
+            canvas.width = 2; canvas.height = 2;
+            var ctx = canvas.getContext('2d');
+            var paint = function () { ctx.fillStyle = '#000'; ctx.fillRect(0, 0, 2, 2); };
+            paint();
+            setInterval(paint, 1000);   // 保证持续产生新帧
+            var stream = canvas.captureStream(2);
+            video = document.createElement('video');
+            video.muted = true;
+            video.playsInline = true;
+            video.setAttribute('playsinline', '');
+            video.setAttribute('muted', '');
+            video.style.cssText = 'position:fixed;left:0;bottom:0;width:2px;height:2px;opacity:0.01;pointer-events:none;';
+            video.srcObject = stream;
+            document.body.appendChild(video);
+            var p = video.play();
+            if (p && p.then) {
+                p.then(function () {
+                    setBadge('常亮:video');
+                    console.log('[WakeLock] video keep-awake playing');
+                }).catch(function () {
+                    // 自动播放被拦：等用户第一次点页面再启动
+                    setBadge('常亮:待点击');
+                    document.addEventListener('pointerdown', function () {
+                        video.play().then(function () { setBadge('常亮:video'); }).catch(function () {});
+                    }, { once: true });
+                });
+            }
+        } catch (err) {
+            setBadge('常亮:不支持');
+            console.warn('[WakeLock] video fallback failed:', err);
+        }
+    }
+
+    function keepAwake() {
+        if (document.visibilityState !== 'visible') return;
+        if ('wakeLock' in navigator) { requestWakeLock(); }
+        else { startVideoKeepAwake(); }
+    }
+
     document.addEventListener('visibilitychange', function () {
-        if (document.visibilityState === 'visible') requestWakeLock();
+        if (document.visibilityState === 'visible') keepAwake();
     });
-    // 兜底：页面刚加载或首次申请失败时，用户任意点一下页面再补申请
-    document.addEventListener('pointerdown', requestWakeLock, { passive: true });
-    requestWakeLock();
+    document.addEventListener('pointerdown', keepAwake, { passive: true });
+    keepAwake();
 })();
+</script>
 </script>
 </body>
 </html>
