@@ -1404,6 +1404,10 @@
             { keys: 'enter' },
         ],
         sendMode: 'auto',
+        // 屏幕常亮（防息屏）补丁：手机端初始**待命**，等首帧 config 下发真实值后再启动
+        // （出厂值在 PC settings.json 的 mobile_keep_awake，默认 true）。这样关闭后
+        // 打开页面不会「角标闪一下又消失」；没连上 PC 时也无事可守，不必常亮。
+        keepAwake: false,
     };
     const appConfig = new ConfigManager(DEFAULT_CONFIG);
 
@@ -5322,6 +5326,7 @@
      * 控件与键的对应：
      *   垃圾桶显隐   → mobile_show_clear_btn  (bool)
      *   快捷行显隐   → mobile_show_quick_bar  (bool)
+     *   屏幕常亮     → mobile_keep_awake      (bool)
      *   按钮池增删   → mobile_quick_actions   ([{keys, label?}], 顺序即显示顺序)
      *   发送方式     → mobile_send_mode       ("auto" | "manual")
      *   记录上限     → mobile_max_records     (5–50)
@@ -5540,7 +5545,7 @@
 
             // appConfig 是唯一渲染输入：本地手势改它、PC 下发也改它，这里只管跟着重绘
             const self = this;
-            ['showClearBtn', 'showQuickBar', 'quickActions', 'sendMode', 'maxHistory']
+            ['showClearBtn', 'showQuickBar', 'keepAwake', 'quickActions', 'sendMode', 'maxHistory']
                 .forEach(function (key) { appConfig.on(key, function () { self._syncFromConfig(); }); });
             this._syncFromConfig();
         }
@@ -5582,18 +5587,27 @@
                         '<span class="st-val" data-maxval></span></div>' +
                     '<input type="range" class="st-range" min="5" max="50" step="1" data-maxrange>' +
                 '</div>' +
+                '<div class="st-group">' +
+                    '<div class="st-title"><span>' + escapeHtml(t('set_keep_awake')) + '</span></div>' +
+                    '<label class="st-row"><span>' + escapeHtml(t('set_keep_awake_desc')) + '</span>' +
+                        '<input type="checkbox" class="st-switch" data-key="mobile_keep_awake"></label>' +
+                '</div>' +
                 '<div class="st-footer" data-footer></div>';
         }
 
         _bindEvents() {
             const self = this;
 
-            // 两个开关：手势即写，本地先生效
+            // 开关们：手势即写，本地先生效（data-key → appConfig 键的映射）
+            const SWITCH_APP_KEYS = {
+                mobile_show_clear_btn: 'showClearBtn',
+                mobile_show_quick_bar: 'showQuickBar',
+                mobile_keep_awake: 'keepAwake',
+            };
             this.root.querySelectorAll('.st-switch').forEach(function (el) {
                 el.addEventListener('change', function () {
                     const key = el.dataset.key;
-                    const appKey = key === 'mobile_show_clear_btn' ? 'showClearBtn' : 'showQuickBar';
-                    appConfig.set(appKey, el.checked);
+                    appConfig.set(SWITCH_APP_KEYS[key] || key, el.checked);
                     self._send(key, el.checked);
                 });
             });
@@ -5692,6 +5706,7 @@
 
             q('.st-switch[data-key="mobile_show_clear_btn"]').checked = !!appConfig.get('showClearBtn');
             q('.st-switch[data-key="mobile_show_quick_bar"]').checked = !!appConfig.get('showQuickBar');
+            q('.st-switch[data-key="mobile_keep_awake"]').checked = !!appConfig.get('keepAwake');
 
             const list = appConfig.get('quickActions') || [];
             q('[data-count]').textContent = list.length + '/' + QUICK_ACTION_MAX;
@@ -5813,6 +5828,9 @@
         window._settingsPanel = new SettingsPanel(document.getElementById('view-settings'), {
             transport: wsClient
         });
+        // 屏幕常亮补丁：单一渲染入口挂在 appConfig 上——设置页手势、PC 下发两条路都写
+        // 这个键，这里只管跟着切（模块自带待命/清理逻辑，见文件尾部 KeepAwake）。
+        appConfig.on('keepAwake', (v) => { if (window.KeepAwake) window.KeepAwake.setEnabled(v); });
         // 清空（垃圾桶）按钮显隐：也归设置管，一处订阅即可
         const applyClearBtnVisible = (v) => {
             const el = document.getElementById('btn-clear');
@@ -5852,6 +5870,11 @@
             }
             if (data.mobile_show_quick_bar !== undefined) {
                 appConfig.set('showQuickBar', !!data.mobile_show_quick_bar);
+            }
+            // 屏幕常亮（防息屏）：PC settings.json 的 mobile_keep_awake 下发。正常握手
+            // 首帧必带该键；旧版 PC（没有这个键）不下发，手机端保持待命即可。
+            if (data.mobile_keep_awake !== undefined) {
+                appConfig.set('keepAwake', !!data.mobile_keep_awake);
             }
             if (Array.isArray(data.mobile_quick_actions)) {
                 appConfig.set('quickActions', data.mobile_quick_actions);
@@ -5898,16 +5921,20 @@
     };
 </script>
 <script>
-// ===== [liangwenle 本地定制] 屏幕常亮 v2 =====
+// ===== [liangwenle 本地定制] 屏幕常亮 v3（可在手机端设置面板开关） =====
 // 路径1：Screen Wake Lock API —— 仅 HTTPS/安全上下文可用（Cloudflare 隧道模式走这条）
 // 路径2：隐藏视频循环播放兜底 —— 局域网 HTTP 下 wakeLock 属性不存在（[SecureContext] 限制），
 //        而 Android Chrome 上视频播放期间屏幕不会息屏，且不需要安全上下文。
-// 左上角小角标显示当前生效方式；不支持时显示提示，不影响其他功能。
-(function () {
+// 开关协议：唯一入口是 appConfig 的 keepAwake 键（PC settings.json 的 mobile_keep_awake
+// 是真相源）——主程序订阅后调 setEnabled()。手机端初始待命，等首帧 config 下发后再启动；
+// 关闭时释放 WakeLock、停掉兜底视频并撤掉角标。生效方式见左上角小角标。
+window.KeepAwake = (function () {
     'use strict';
+    var enabled = false;      // 待命态：首帧 config 到达前不启动
     var wakeLock = null;
     var badge = null;
     var video = null;
+    var paintTimer = null;
 
     function setBadge(text) {
         if (!badge) {
@@ -5916,6 +5943,11 @@
             document.body.appendChild(badge);
         }
         badge.textContent = text;
+    }
+
+    function hideBadge() {
+        if (badge && badge.parentNode) badge.parentNode.removeChild(badge);
+        badge = null;
     }
 
     // --- 路径 1：Wake Lock API（HTTPS） ---
@@ -5938,7 +5970,7 @@
             var ctx = canvas.getContext('2d');
             var paint = function () { ctx.fillStyle = '#000'; ctx.fillRect(0, 0, 2, 2); };
             paint();
-            setInterval(paint, 1000);   // 保证持续产生新帧
+            paintTimer = setInterval(paint, 1000);   // 保证持续产生新帧
             var stream = canvas.captureStream(2);
             video = document.createElement('video');
             video.muted = true;
@@ -5957,6 +5989,7 @@
                     // 自动播放被拦：等用户第一次点页面再启动
                     setBadge('常亮:待点击');
                     document.addEventListener('pointerdown', function () {
+                        if (!enabled) return;   // 等待期间被关掉就不再起播
                         video.play().then(function () { setBadge('常亮:video'); }).catch(function () {});
                     }, { once: true });
                 });
@@ -5967,19 +6000,47 @@
         }
     }
 
+    function stopVideoKeepAwake() {
+        if (paintTimer) { clearInterval(paintTimer); paintTimer = null; }
+        if (video) {
+            try { video.pause(); } catch (e) {}
+            try { video.srcObject = null; } catch (e) {}
+            if (video.parentNode) video.parentNode.removeChild(video);
+            video = null;
+        }
+    }
+
     function keepAwake() {
-        if (document.visibilityState !== 'visible') return;
+        if (!enabled || document.visibilityState !== 'visible') return;
         if ('wakeLock' in navigator) { requestWakeLock(); }
         else { startVideoKeepAwake(); }
     }
 
+    /** 唯一开关入口（主程序从 appConfig 订阅 keepAwake 后调用）。 */
+    function setEnabled(v) {
+        v = !!v;
+        if (enabled === v) return;
+        enabled = v;
+        if (v) {
+            keepAwake();
+        } else {
+            if (wakeLock) {
+                try { wakeLock.release(); } catch (e) {}
+                wakeLock = null;   // release 事件也会置空，这里先行兜底
+            }
+            stopVideoKeepAwake();
+            hideBadge();
+            console.log('[WakeLock] disabled');
+        }
+    }
+
     document.addEventListener('visibilitychange', function () {
-        if (document.visibilityState === 'visible') keepAwake();
+        if (enabled && document.visibilityState === 'visible') keepAwake();
     });
     document.addEventListener('pointerdown', keepAwake, { passive: true });
-    keepAwake();
+
+    return { setEnabled: setEnabled };
 })();
-</script>
 </script>
 </body>
 </html>

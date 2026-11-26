@@ -231,6 +231,8 @@
     "set_group_input": "Input area",
     "set_show_clear": "Show \"clear draft\" button",
     "set_show_quick": "Show quick button row",
+    "set_keep_awake": "Keep screen awake",
+    "set_keep_awake_desc": "Screen stays on while AI is working",
     "set_quick_title": "Quick buttons",
     "set_quick_add": "Tap to add to the end",
     "set_quick_hint": "Up to 6, order is how they appear",
