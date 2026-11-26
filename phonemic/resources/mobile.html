@@ -5897,5 +5897,33 @@
         if (inputBox.value === '') modeToggle.style.display = 'block';
     };
 </script>
+<script>
+// ===== [liangwenle 本地定制] 屏幕常亮（Screen Wake Lock）=====
+// 页面在前台时申请屏幕常亮，防止 AI 执行期间手机息屏；
+// 切到后台由浏览器自动释放，回到前台（visibilitychange）自动重新申请。
+// 不支持 Wake Lock 的浏览器静默跳过，不影响其他功能。
+(function () {
+    'use strict';
+    var wakeLock = null;
+    function requestWakeLock() {
+        if (wakeLock) return;
+        if (!('wakeLock' in navigator)) return;
+        if (document.visibilityState !== 'visible') return;
+        navigator.wakeLock.request('screen').then(function (lock) {
+            wakeLock = lock;
+            wakeLock.addEventListener('release', function () { wakeLock = null; });
+            console.log('[WakeLock] screen wake lock acquired');
+        }).catch(function (err) {
+            console.warn('[WakeLock] request failed:', err);
+        });
+    }
+    document.addEventListener('visibilitychange', function () {
+        if (document.visibilityState === 'visible') requestWakeLock();
+    });
+    // 兜底：页面刚加载或首次申请失败时，用户任意点一下页面再补申请
+    document.addEventListener('pointerdown', requestWakeLock, { passive: true });
+    requestWakeLock();
+})();
+</script>
 </body>
 </html>
